@@ -151,66 +151,25 @@ function routinePage(id) {
   const result = evaluateRoutine({ ...r, profile: 'planning' }, jump);
   return `<a class="text-link" href="#routines" style="margin-bottom:18px">${icon('back')}Alle Sprungfolgen</a>${heading(r.name, 'Jede Änderung wird automatisch auf diesem Gerät gespeichert.', `<a class="button small" href="#practice/${esc(r.id)}">Üben</a> ${ibtn('edit', 'Name und Notizen bearbeiten', 'edit-routine', `data-id="${esc(r.id)}"`)} ${ibtn('copy', 'Sprungfolge kopieren', 'copy-routine', `data-id="${esc(r.id)}"`)} ${ibtn('trash', 'Sprungfolge löschen', 'delete-routine', `data-id="${esc(r.id)}"`, 'danger')}`)}<section class="summary-strip"><div><small>${esc(result.label)}</small><strong class="total">${formatD(result.total)}</strong></div><div class="summary-facts"><div><strong>${r.elements.length}/${result.targetElementCount}</strong><span>Elemente</span></div><div><strong>${formatD(result.subtotal)}</strong><span>Element-D</span></div></div></section><div class="routine-content"><div><div class="section-heading"><h2>Sprungfolge</h2><span class="subtle">Mit den Pfeilen umsortieren</span></div>${result.elements.length ? result.elements.map((e, i) => `<article class="element-row ${e.repeated || e.forbidden || e.rebound || e.value == null ? 'problem' : ''}"><div class="element-number">${i + 1}</div><div class="element-title"><h3>${esc(e.jump?.name_de || 'Unbekanntes Element')}</h3>${e.repeated || e.capped || e.manual ? `<p>${[e.repeated && 'Wiederholung', e.capped && 'Altersdeckel', e.manual && 'Eigener D-Wert'].filter(Boolean).join(' · ')}</p>` : ''}</div><strong class="d-value">${formatD(e.scored)}</strong><div class="element-controls">${ibtn('up', 'Sprung nach oben', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="-1" ${i === 0 ? 'disabled' : ''}`)}${ibtn('down', 'Sprung nach unten', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="1" ${i === r.elements.length - 1 ? 'disabled' : ''}`)}${ibtn('edit', 'Sprung austauschen', 'replace-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('copy', 'Sprung duplizieren', 'duplicate-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('trash', 'Sprung entfernen', 'remove-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}</div></article>`).join('') : empty('Welche Sprünge gehören hinein?', 'Füge dein erstes Element hinzu. Auch eine unvollständige Sprungfolge bleibt gespeichert.', '', '', 'routines')}<button class="add-element" data-action="add-element" data-id="${esc(r.id)}">${icon('plus')}Sprung hinzufügen</button>${routineNotes(r) ? `<div class="panel" style="margin-top:20px"><h3 class="small-heading" style="margin:0 0 10px">Meine Notizen</h3><p class="subtle" style="white-space:pre-wrap">${esc(routineNotes(r))}</p></div>` : ''}</div></div>`;
 }
-// Keep persistence independent of the save queue and the backup format.
-const protectionKey = 'tt-persistence-requested-v1';
-let protection = 'checking';
-const protectionText = {
-  checking: 'Speicherschutz wird geprüft …',
-  active: 'Der Browser schützt deine Daten bei Speicherknappheit. Regelmäßige Backups bleiben wichtig.',
-  available: 'Bei Speicherknappheit kann der Browser deine Daten löschen. Du kannst zusätzlichen Schutz anfordern.',
-  pending: 'Speicherschutz wird angefragt …',
-  declined: 'Der Browser hat den Schutz nicht gewährt. Du kannst weiterhin lokal speichern.',
-  unknown: 'Der Speicherschutz konnte nicht geprüft werden. Sichere deine Daten regelmäßig per Backup.',
-  unsupported: 'Dieser Browser bietet hier keinen zusätzlichen Speicherschutz an.'
-};
-
-function protectionControls() {
-  const canRequest = ['available', 'declined', 'unknown'].includes(protection);
-  return `<p class="subtle">${protectionText[protection]}</p>${canRequest ? btn('Speicherschutz anfordern', 'protect-storage', 'secondary') : ''}`;
-}
-
-function setProtection(status) {
-  protection = status;
-  const panel = $('#storage-protection');
-  if (panel) panel.innerHTML = protectionControls();
-}
-
-async function requestProtection(manual = false) {
-  if (protection === 'pending' || protection === 'active') return;
-  setProtection('pending');
-  try {
-    if (manual) try { localStorage.setItem(protectionKey, '1'); } catch { /* Optional preference. */ }
-    const result = await navigator.storage.persist();
-    setProtection(result ? 'active' : 'declined');
-  } catch { setProtection('unknown'); }
-}
-
+// Ask once after a successful save. The browser may prompt or decide silently.
+let protectionChecked = false;
 async function protectSavedData() {
-  if (protection !== 'available' || !store.lastSavedAt) return;
-  // Only automate on browsers known to decide silently. Firefox can prompt.
-  const ua = navigator.userAgent;
-  const chromium = navigator.userAgentData?.brands?.some(b => ['Google Chrome', 'Microsoft Edge'].includes(b.brand));
-  const safari = /Apple/.test(navigator.vendor) && /Version\/\S+.*Safari\//.test(ua) && !/FxiOS|CriOS|EdgiOS|OPiOS/.test(ua);
-  if (!chromium && !safari) return;
+  if (protectionChecked || !store.lastSavedAt || store.mode === 'memory') return;
+  protectionChecked = true;
   try {
-    if (localStorage.getItem(protectionKey)) return;
-    localStorage.setItem(protectionKey, '1');
-  } catch { return; }
-  void requestProtection();
-}
-
-async function checkProtection() {
-  if (store.mode === 'memory') return;
-  try {
-    if (!navigator.storage?.persist || !navigator.storage.persisted) return setProtection('unsupported');
-    if (await navigator.storage.persisted()) return setProtection('active');
-    setProtection('available');
-    protectSavedData();
-  } catch { setProtection('unknown'); }
+    const storage = navigator.storage;
+    const key = 'tt-persistence-requested-v1';
+    if (!storage?.persist || !storage.persisted || localStorage.getItem(key)) return;
+    if (await storage.persisted()) return;
+    localStorage.setItem(key, '1');
+    await storage.persist();
+  } catch {
+    // Permission errors must never interrupt saving.
+  }
 }
 
 function settingsPage() {
-  return `${heading('Einstellungen', 'Deine Daten sichern und wiederherstellen.')}<div class="settings-grid"><section class="panel"><h2>Datensicherung</h2><div class="backup-notice">${icon('info')}<p><strong>Deine Daten werden nur lokal in diesem Browser gespeichert.</strong> Wenn du die Website-Daten löschst, gehen auch deine Einträge verloren. Exportiere deshalb regelmäßig ein Backup.</p></div><div class="button-row">${btn(`${icon('download')}Backup exportieren`, 'export')}${btn('Backup importieren', 'import', 'secondary')}</div><input type="file" id="import-file" accept="application/json,.json" hidden>${store.mode === 'memory' ? '' : `<h3>Speicherschutz</h3><div id="storage-protection" role="status">${protectionControls()}</div>`}</section></div>`;
+  return `${heading('Einstellungen', 'Deine Daten sichern und wiederherstellen.')}<div class="settings-grid"><section class="panel"><h2>Datensicherung</h2><div class="backup-notice">${icon('info')}<p><strong>Deine Daten werden nur lokal in diesem Browser gespeichert.</strong> Wenn du die Website-Daten löschst, gehen auch deine Einträge verloren. Exportiere deshalb regelmäßig ein Backup.</p></div><div class="button-row">${btn(`${icon('download')}Backup exportieren`, 'export')}${btn('Backup importieren', 'import', 'secondary')}</div><input type="file" id="import-file" accept="application/json,.json" hidden></section></div>`;
 }
 
 function showJump(id) {
@@ -334,7 +293,6 @@ document.addEventListener('click', async event => {
     </div></details><p class="error-text" id="form-error" role="alert"></p><div class="modal-actions"><button class="button" type="submit">Element speichern</button></div></form>`);
   if (a === 'delete-custom') return confirmation('Eigenes Element löschen?', 'Trainingsziele und Sprungfolgen bleiben erhalten. Verwendungen dieses Elements werden anschließend als unbekannt angezeigt.', 'confirm-delete-custom', `data-id="${esc(id)}"`);
   if (a === 'confirm-delete-custom') { if (await commit(s => { s.customJumps = s.customJumps.filter(j => j.id !== id); }, 'Eigenes Element gelöscht.')) closeDialog(); return; }
-  if (a === 'protect-storage') return requestProtection(true);
   if (a === 'export') { await mutationQueue; download(`trampolin-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(createBackup(state), null, 2)); return toast('Backup-Datei erstellt.'); }
   if (a === 'import') return $('#import-file').click();
   if (a === 'confirm-import') { const pending = window.pendingImport; if (!pending) return; download(`trampolin-vor-import-${Date.now()}.json`, JSON.stringify(createBackup(state), null, 2)); if (await commit(s => { Object.assign(s, pending); }, 'Backup importiert.', false)) { window.pendingImport = null; closeDialog(); } return; }
@@ -441,7 +399,7 @@ async function start() {
       name: t.display_name || t.name,
       description: t.id === 'adh-dhm-2027-p8' ? 'Salto zum Sitz und freie Barani-Körperform.' : t.description
     })); catalogue = data.sprungkatalog_startbestand; baseMap = new Map(catalogue.map(j => [j.id, j]));
-    state = await store.open(); render(); void checkProtection();
+    state = await store.open(); render();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
   } catch (error) {
     $('#app').innerHTML = `<main class="initial" style="padding:25px"><h1>Der Planer konnte nicht starten</h1><p>${esc(error.message || 'Bitte die Seite erneut laden.')}</p><p class="subtle">Bestehende persönliche Daten wurden nicht überschrieben.</p><button class="button" onclick="location.reload()">Erneut versuchen</button></main>`;
