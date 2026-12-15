@@ -1,4 +1,5 @@
-import {parseSeconds, parseLocalTimestamp, formatTimestamp, measurementForm, timeResults} from './jump-time.mjs';
+import {parseSeconds, parseLocalTimestamp, formatSeconds, formatTimestamp, measurementForm, timeResults} from './jump-time.mjs';
+import {Stopwatch} from './stopwatch.mjs';
 import { catalogueGroups, catalogueGroup, compareCatalogueJumps } from './catalogue-view.mjs';
 import { emptyState, uid, formatD, calculateElement, evaluateRoutine, matchesSearch, validateBackup, createBackup, createRoutineFromTemplate, reconcileTraining, setGoalStatus, RULE_ID } from './core.mjs';
 import { LocalStore } from './storage.mjs';
@@ -10,11 +11,13 @@ const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24">${icons[name] 
 const shape = { tuck: 'Gehockt', pike: 'Gebückt', straight: 'Gestreckt', straddle_pike: 'Grätschwinkel', seat: 'Sitz', custom: 'Eigenes Element' };
 const directions = { forward: 'Vorwärts', backward: 'Rückwärts', none: 'Grundsprung' };
 const positions = { feet: 'Stand', seat: 'Sitz', front: 'Bauch', back: 'Rücken' };
-const statusLabels = { planned: 'Geplant', working: 'In Arbeit', mastered: 'Beherrscht', paused: 'Pausiert', practice: 'Erneut üben' };
+const statusLabels = { working: 'In Arbeit', mastered: 'Beherrscht' };
 const profileLabels = { planning: 'Freie Planung' };
 const store = new LocalStore();
 let state, data, catalogue = [], baseMap = new Map();
 let timeRange='all', selectedTime=null;
+const stopwatch = new Stopwatch();
+let timeEntryMode = 'stopwatch', stopwatchFrame = null, wakeLock = null, stopwatchSaving = false;
 let search = '', goalFilter = 'active', picker = null, mutationQueue = Promise.resolve(), toastTimer;
 const modal = $('#modal');
 const jump = id => state?.customJumps.find(x => x.id === id) || baseMap.get(id);
@@ -49,17 +52,60 @@ function render() {
 }
 function heading(title, subtitle, action = '') { return `<div class="heading"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>${action}</div>`; }
 function timesPage() {
-  return `${heading('10 Strecksprünge','Halte deine Sprungzeit fest und verfolge deinen Verlauf.')}<section class="panel time-entry"><h2>Neue Messung</h2>${measurementForm()}</section><div id="time-results">${timeResults(state.jumpTimes || [],timeRange,selectedTime)}</div>`;
+  return `${heading('10 Strecksprünge','Halte deine Sprungzeit fest und verfolge deinen Verlauf.')}<section class="panel time-entry" id="time-entry">${timeEntry()}</section><div id="time-results">${timeResults(state.jumpTimes || [],timeRange,selectedTime)}</div>`;
 }
+function timeEntry() {
+  const busy = stopwatch.running || !!stopwatch.draft;
+  const tabs = `<div class="pill-tabs" aria-label="Messmethode">${[['stopwatch','Stoppuhr'],['manual','Manuell eintragen']].map(([value,label])=>`<button type="button" data-action="time-entry-mode" data-value="${value}" aria-pressed="${timeEntryMode===value}" class="${timeEntryMode===value ? 'active' : ''}" ${busy && timeEntryMode!==value ? 'disabled' : ''}>${label}</button>`).join('')}</div>`;
+  if (timeEntryMode === 'manual') return `<h2>Neue Messung</h2>${tabs}${measurementForm()}`;
+  const draft = stopwatch.draft;
+  return `<h2>Stoppuhr · 10 Strecksprünge</h2>${tabs}<div class="stopwatch-display" aria-label="Gemessene Sekunden"><span data-stopwatch-display>${formatSeconds(stopwatch.elapsed())}</span><small> s</small></div>${draft ? `${draft.interrupted ? '<p class="notice" role="status">Messung unterbrochen, weil die App in den Hintergrund gewechselt ist. Bitte prüfe die Zeit.</p>' : ''}${measurementForm(null,draft)}` : `${stopwatch.running ? '<p class="subtle">Messung läuft. Stoppen übernimmt die Zeit zunächst zur Prüfung.</p>' : ''}<div class="button-row">${stopwatch.running ? btn('Stoppen','stopwatch-stop')+btn('Abbrechen','stopwatch-discard','secondary') : btn('Starten','stopwatch-start')}</div>`}`;
+}
+function refreshTimeEntry(focusSelector) {
+  const root = $('#time-entry');
+  if (root) { root.innerHTML = timeEntry(); if (focusSelector) $(focusSelector,root)?.focus({preventScroll:true}); }
+}
+function animateStopwatch() {
+  if (!stopwatch.running) return;
+  const display = $('[data-stopwatch-display]');
+  if (display) display.textContent = formatSeconds(stopwatch.elapsed());
+  if (stopwatch.elapsed() >= 86400) { stopMeasurement(); return; }
+  stopwatchFrame = requestAnimationFrame(animateStopwatch);
+}
+async function keepScreenAwake() {
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    if (!stopwatch.running) { await lock.release(); return; }
+    wakeLock = lock;
+  } catch { /* The timer also works without a screen wake lock. */ }
+}
+function releaseTimerResources() {
+  cancelAnimationFrame(stopwatchFrame);
+  stopwatchFrame = null;
+  const lock = wakeLock; wakeLock = null;
+  if (lock) lock.release().catch(()=>{});
+}
+function stopMeasurement(interrupted = false) {
+  if (!stopwatch.running) return;
+  stopwatch.stop(interrupted);
+  releaseTimerResources();
+  refreshTimeEntry('[type="submit"]');
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && stopwatch.running) stopMeasurement(true);
+});
+window.addEventListener('beforeunload', event => {
+  if (stopwatch.running || stopwatch.draft) { event.preventDefault(); event.returnValue = ''; }
+});
 function refreshTimeResults() { const root=$('#time-results'); if (root) root.innerHTML=timeResults(state.jumpTimes || [],timeRange,selectedTime); }
 function trainingPage() {
   const mastered = state.goals.filter(g => g.status === 'mastered').length;
-  const working = state.goals.filter(g => ['working', 'practice'].includes(g.status)).length;
-  const active = state.goals.filter(g => !['mastered', 'paused'].includes(g.status));
-  const shown = state.goals.filter(g => goalFilter === 'active' ? !['mastered', 'paused'].includes(g.status) : goalFilter === 'mastered' ? g.status === 'mastered' : goalFilter === 'paused' ? g.status === 'paused' : true);
-  return `<section class="hero"><div><h2>Platz für deinen Fortschritt</h2><p>${active.length ? `Du hast ${active.length} aktive Trainingsziele. Nimm dir heute eines davon vor.` : 'Entdecke neue Elemente und halte fest, woran du als Nächstes arbeiten möchtest.'}</p></div><div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit two"></div><img src="./hero-logo.png" width="180" height="180" alt=""><div class="art-dot"></div></div></section><div class="stats"><div class="stat"><div class="stat-icon">${icon('training')}</div><div><strong>${state.goals.length}</strong><small>Trainingsziele</small></div></div><div class="stat"><div class="stat-icon">${icon('spark')}</div><div><strong>${working}</strong><small>In Arbeit</small></div></div><div class="stat"><div class="stat-icon">${icon('check')}</div><div><strong>${mastered}</strong><small>Beherrscht</small></div></div></div><div class="section-heading training-goals-heading"><div><h2>Meine Trainingsziele <span class="count">${shown.length}</span></h2><p>Alles, was du dir vorgenommen hast.</p></div>${btn(`${icon('plus')}Trainingsziel`, 'add-goal')}</div><div class="pill-tabs" aria-label="Trainingsziele filtern">${Object.entries({ active: 'Aktuell', mastered: 'Beherrscht', paused: 'Pausiert', all: 'Alle' }).map(([v, t]) => `<button data-action="goal-filter" data-value="${v}" class="${goalFilter === v ? 'active' : ''}" aria-pressed="${goalFilter === v}">${t}</button>`).join('')}</div><div style="height:15px"></div>${shown.length ? `<div class="goal-list">${shown.map(goalRow).join('')}</div>` : empty(state.goals.length ? 'Hier ist gerade Platz' : 'Was möchtest du als Nächstes lernen?', state.goals.length ? 'Wähle einen anderen Filter oder ergänze ein neues Trainingsziel.' : 'Wähle einen Sprung aus dem Katalog oder notiere ein eigenes Ziel.', '', '', 'training')}`;
+  const active = state.goals.filter(g => g.status !== 'mastered');
+  const shown = state.goals.filter(g => goalFilter === 'active' ? g.status !== 'mastered' : goalFilter === 'mastered' ? g.status === 'mastered' : true);
+  return `<section class="hero"><div><h2>Platz für deinen Fortschritt</h2><p>${active.length ? `Du hast ${active.length} aktive Trainingsziele. Nimm dir heute eines davon vor.` : 'Entdecke neue Elemente und halte fest, woran du als Nächstes arbeiten möchtest.'}</p></div><div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit two"></div><img src="./hero-logo.png" width="180" height="180" alt=""><div class="art-dot"></div></div></section><div class="stats training-stats"><div class="stat"><div class="stat-icon">${icon('training')}</div><div><strong>${active.length}</strong><small>Aktuelle Ziele</small></div></div><div class="stat"><div class="stat-icon">${icon('check')}</div><div><strong>${mastered}</strong><small>Beherrscht</small></div></div></div><div class="section-heading training-goals-heading"><div><h2>Meine Trainingsziele</h2></div>${btn(`${icon('plus')}Trainingsziel`, 'add-goal')}</div><div class="pill-tabs" aria-label="Trainingsziele filtern">${Object.entries({ active: 'Aktuell', mastered: 'Beherrscht', all: 'Alle' }).map(([v, t]) => `<button data-action="goal-filter" data-value="${v}" class="${goalFilter === v ? 'active' : ''}" aria-pressed="${goalFilter === v}">${t}</button>`).join('')}</div><div style="height:15px"></div>${shown.length ? `<div class="goal-list">${shown.map(goalRow).join('')}</div>` : empty(state.goals.length ? 'Hier ist gerade Platz' : 'Was möchtest du als Nächstes lernen?', state.goals.length ? 'Wähle einen anderen Filter oder ergänze ein neues Trainingsziel.' : 'Wähle einen Sprung aus dem Katalog oder notiere ein eigenes Ziel.', '', '', 'training')}`;
 }
-function goalRow(g) { return `<article class="goal-row ${g.status}"><button class="check ${g.status === 'mastered' ? 'checked' : ''}" data-action="toggle-goal" data-id="${esc(g.id)}" aria-label="${esc(g.title)} ${g.status === 'mastered' ? 'erneut üben' : 'als beherrscht markieren'}" aria-pressed="${g.status === 'mastered'}">${g.status === 'mastered' ? icon('check') : ''}</button><div class="goal-content"><h3>${g.routineId ? `<a href="#practice/${esc(g.routineId)}">${esc(g.title)}</a>` : esc(g.title)}</h3>${g.routineId ? `<span class="subtle">Sprungfolge · <a href="#practice/${esc(g.routineId)}">Üben</a></span>` : g.jumpId && jump(g.jumpId) ? `<button class="text-link" style="border:0;background:none;padding:0" data-action="jump-detail" data-id="${esc(g.jumpId)}">Sprung ansehen</button>` : `<span class="subtle">Freies Trainingsziel</span>`}${g.notes ? `<p>${esc(g.notes)}</p>` : ''}</div><div class="actions"><select class="status-select ${g.status}" data-goal-status="${esc(g.id)}" aria-label="Status für ${esc(g.title)}">${options(statusLabels, g.status)}</select>${ibtn('edit', 'Ziel bearbeiten', 'edit-goal', `data-id="${esc(g.id)}"`)}</div></article>`; }
+function goalRow(g) { return `<article class="goal-row ${g.status}"><button class="check ${g.status === 'mastered' ? 'checked' : ''}" data-action="toggle-goal" data-id="${esc(g.id)}" aria-label="${esc(g.title)} ${g.status === 'mastered' ? 'als in Arbeit markieren' : 'als beherrscht markieren'}" aria-pressed="${g.status === 'mastered'}">${g.status === 'mastered' ? icon('check') : ''}</button><div class="goal-content"><h3>${g.routineId ? `<a href="#practice/${esc(g.routineId)}">${esc(g.title)}</a>` : esc(g.title)}</h3>${g.routineId ? `<span class="subtle">Sprungfolge · <a href="#practice/${esc(g.routineId)}">Üben</a></span>` : g.jumpId && jump(g.jumpId) ? `<button class="text-link" style="border:0;background:none;padding:0" data-action="jump-detail" data-id="${esc(g.jumpId)}">Sprung ansehen</button>` : `<span class="subtle">Freies Trainingsziel</span>`}${g.notes ? `<p>${esc(g.notes)}</p>` : ''}</div><div class="actions"><select class="status-select ${g.status}" data-goal-status="${esc(g.id)}" aria-label="Status für ${esc(g.title)}">${options(statusLabels, g.status)}</select>${ibtn('edit', 'Ziel bearbeiten', 'edit-goal', `data-id="${esc(g.id)}"`)}</div></article>`; }
 function jumpCard(j) { const d = calculateElement(j); return `<article class="jump-card"><div class="card-top"><span class="family">${family(j)}</span><span class="d-value" aria-label="${d.manual ? 'Eigener D-Wert' : 'D-Wert'} ${formatD(d.value)}">${formatD(d.value)}</span></div><h3>${esc(j.name_de)}</h3><div class="card-tags"><span class="badge">${esc(shape[j.body_position] || 'Eigene Form')}</span>${j.custom ? j.manualDifficultyTenths != null ? '<span class="badge amber">D selbst angegeben</span>' : '' : `<span class="badge ${j.somersault_quarters >= 8 ? 'amber' : ''}">${esc(directions[j.rotation_direction])}</span>`}</div><div class="card-bottom"><button class="text-link" style="border:0;background:none;padding:0" data-action="jump-detail" data-id="${esc(j.id)}">Details ${icon('arrow')}</button>${ibtn('plus', `${j.name_de} als Trainingsziel`, 'goal-from-jump', `data-id="${esc(j.id)}"`)}</div></article>`; }
 function filteredJumps() { return allJumps().filter(j => matchesSearch(j, search)); }
 function catalogueResults() {
@@ -79,12 +125,12 @@ function routinesPage() {
   return `${heading('Meine Sprungfolgen', 'Zusammenstellen, vergleichen und für dein Training vorbereiten.', btn(`${icon('plus')}Neue Sprungfolge`, 'new-routine'))}<div class="callout" style="margin-bottom:24px;display:flex;justify-content:space-between;align-items:center;gap:15px"><div><h3>Mit einer Vorlage starten</h3><p style="margin:0">${data.uebungsvorlagen.length} Vorlagen für dein Training</p></div>${btn('Vorlagen ansehen', 'template', 'secondary small')}</div>${list.length ? `<div class="routine-grid">${list.map(r => { const result = evaluateRoutine({ ...r, profile: 'planning' }, jump); return `<article class="routine-card"><div class="routine-card-head"><div><h3>${esc(r.name)}</h3><p>${esc(profileLabels.planning)} · ${r.kind === 'compulsory' ? 'Pflichtentwurf' : 'Kür'}</p></div>${ibtn('star', r.favorite ? 'Favorit entfernen' : 'Als Favorit markieren', 'favorite', `data-id="${esc(r.id)}"`, r.favorite ? 'favorite' : '')}</div><div class="routine-meta"><span class="badge ${result.complete ? 'green' : ''}">${r.elements.length}/${result.targetElementCount} Elemente</span>${result.manual ? '<span class="badge amber">Eigene Werte</span>' : ''}</div><div class="routine-card-foot"><div><strong class="big-d">${formatD(result.total)}</strong><p>${esc(result.label)}</p></div><div class="routine-buttons"><a class="button small" href="#practice/${esc(r.id)}">Üben</a><a class="button secondary small" href="#routine/${esc(r.id)}">Bearbeiten ${icon('arrow')}</a></div></div></article>`; }).join('')}</div>` : empty('Deine erste Sprungfolge wartet', 'Stelle Sprünge in deiner Wunschreihenfolge zusammen. Du kannst Entwürfe jederzeit weiter bearbeiten.', 'new-routine', 'Sprungfolge erstellen', 'routines')}`;
 }
 function practiceTarget(r, elementId = '') {
-  if (!elementId) return {status:r.trainingStatus || 'planned', notes:r.trainingNotes || ''};
+  if (!elementId) return {status:r.trainingStatus || 'working', notes:r.trainingNotes || ''};
   return r.elements.find(e => e.id === elementId);
 }
 function practiceSelect(r, elementId = '', label = 'Gesamtstatus') {
   const t=practiceTarget(r,elementId);
-  return `<select class="status-select ${esc(t.status || 'planned')}" data-practice-status="${esc(r.id)}" data-element="${esc(elementId)}" aria-label="${esc(label)}">${options(statusLabels,t.status || 'planned')}</select>`;
+  return `<select class="status-select ${esc(t.status || 'working')}" data-practice-status="${esc(r.id)}" data-element="${esc(elementId)}" aria-label="${esc(label)}">${options(statusLabels,t.status || 'working')}</select>`;
 }
 function practiceNotesButton(r, elementId = '', label = 'Notiz bearbeiten') {
   return btn(label,'practice-notes','secondary small',`data-id="${esc(r.id)}" data-element="${esc(elementId)}"`);
@@ -103,7 +149,7 @@ function routinePage(id) {
   const r = state.routines.find(x => x.id === id);
   if (!r) return `${heading('Sprungfolge nicht gefunden', 'Sie wurde möglicherweise gelöscht.')}<a class="button" href="#routines">Zu meinen Sprungfolgen</a>`;
   const result = evaluateRoutine({ ...r, profile: 'planning' }, jump);
-  return `<a class="text-link" href="#routines" style="margin-bottom:18px">${icon('back')}Alle Sprungfolgen</a>${heading(r.name, 'Jede Änderung wird automatisch auf diesem Gerät gespeichert.', `<a class="button small" href="#practice/${esc(r.id)}">Üben</a> ${ibtn('edit', 'Name und Notizen bearbeiten', 'edit-routine', `data-id="${esc(r.id)}"`)} ${ibtn('copy', 'Sprungfolge kopieren', 'copy-routine', `data-id="${esc(r.id)}"`)} ${ibtn('trash', 'Sprungfolge löschen', 'delete-routine', `data-id="${esc(r.id)}"`, 'danger')}`)}<section class="summary-strip"><div><small>${esc(result.label)}</small><strong class="total">${formatD(result.total)}</strong></div><div class="summary-facts"><div><strong>${r.elements.length}/${result.targetElementCount}</strong><span>Elemente</span></div><div><strong>${formatD(result.subtotal)}</strong><span>Element-D</span></div></div></section><div class="routine-content"><div><div class="section-heading"><h2>Sprungfolge</h2><span class="subtle">Mit den Pfeilen umsortieren</span></div>${result.elements.length ? result.elements.map((e, i) => `<article class="element-row ${e.repeated || e.forbidden || e.rebound || e.value == null ? 'problem' : ''}"><div class="element-number">${i + 1}</div><div class="element-title"><h3>${esc(e.jump?.name_de || 'Unbekanntes Element')}</h3><p>${esc(e.jump?.fig_code || 'Eigener Eintrag')}${e.repeated ? ' · Wiederholung' : ''}${e.capped ? ' · Altersdeckel' : ''}${e.manual ? ' · Eigener D-Wert' : ''}</p></div><strong class="d-value">${formatD(e.scored)}</strong><div class="element-controls">${ibtn('up', 'Sprung nach oben', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="-1" ${i === 0 ? 'disabled' : ''}`)}${ibtn('down', 'Sprung nach unten', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="1" ${i === r.elements.length - 1 ? 'disabled' : ''}`)}${ibtn('edit', 'Sprung austauschen', 'replace-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('copy', 'Sprung duplizieren', 'duplicate-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('trash', 'Sprung entfernen', 'remove-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}</div></article>`).join('') : empty('Welche Sprünge gehören hinein?', 'Füge dein erstes Element hinzu. Auch eine unvollständige Sprungfolge bleibt gespeichert.', '', '', 'routines')}<button class="add-element" data-action="add-element" data-id="${esc(r.id)}">${icon('plus')}Sprung hinzufügen</button>${routineNotes(r) ? `<div class="panel" style="margin-top:20px"><h3 class="small-heading" style="margin:0 0 10px">Meine Notizen</h3><p class="subtle" style="white-space:pre-wrap">${esc(routineNotes(r))}</p></div>` : ''}</div></div>`;
+  return `<a class="text-link" href="#routines" style="margin-bottom:18px">${icon('back')}Alle Sprungfolgen</a>${heading(r.name, 'Jede Änderung wird automatisch auf diesem Gerät gespeichert.', `<a class="button small" href="#practice/${esc(r.id)}">Üben</a> ${ibtn('edit', 'Name und Notizen bearbeiten', 'edit-routine', `data-id="${esc(r.id)}"`)} ${ibtn('copy', 'Sprungfolge kopieren', 'copy-routine', `data-id="${esc(r.id)}"`)} ${ibtn('trash', 'Sprungfolge löschen', 'delete-routine', `data-id="${esc(r.id)}"`, 'danger')}`)}<section class="summary-strip"><div><small>${esc(result.label)}</small><strong class="total">${formatD(result.total)}</strong></div><div class="summary-facts"><div><strong>${r.elements.length}/${result.targetElementCount}</strong><span>Elemente</span></div><div><strong>${formatD(result.subtotal)}</strong><span>Element-D</span></div></div></section><div class="routine-content"><div><div class="section-heading"><h2>Sprungfolge</h2><span class="subtle">Mit den Pfeilen umsortieren</span></div>${result.elements.length ? result.elements.map((e, i) => `<article class="element-row ${e.repeated || e.forbidden || e.rebound || e.value == null ? 'problem' : ''}"><div class="element-number">${i + 1}</div><div class="element-title"><h3>${esc(e.jump?.name_de || 'Unbekanntes Element')}</h3>${e.repeated || e.capped || e.manual ? `<p>${[e.repeated && 'Wiederholung', e.capped && 'Altersdeckel', e.manual && 'Eigener D-Wert'].filter(Boolean).join(' · ')}</p>` : ''}</div><strong class="d-value">${formatD(e.scored)}</strong><div class="element-controls">${ibtn('up', 'Sprung nach oben', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="-1" ${i === 0 ? 'disabled' : ''}`)}${ibtn('down', 'Sprung nach unten', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="1" ${i === r.elements.length - 1 ? 'disabled' : ''}`)}${ibtn('edit', 'Sprung austauschen', 'replace-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('copy', 'Sprung duplizieren', 'duplicate-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('trash', 'Sprung entfernen', 'remove-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}</div></article>`).join('') : empty('Welche Sprünge gehören hinein?', 'Füge dein erstes Element hinzu. Auch eine unvollständige Sprungfolge bleibt gespeichert.', '', '', 'routines')}<button class="add-element" data-action="add-element" data-id="${esc(r.id)}">${icon('plus')}Sprung hinzufügen</button>${routineNotes(r) ? `<div class="panel" style="margin-top:20px"><h3 class="small-heading" style="margin:0 0 10px">Meine Notizen</h3><p class="subtle" style="white-space:pre-wrap">${esc(routineNotes(r))}</p></div>` : ''}</div></div>`;
 }
 function settingsPage() {
   return `${heading('Einstellungen', 'Deine Daten sichern und wiederherstellen.')}<div class="settings-grid"><section class="panel"><h2>Datensicherung</h2><div class="backup-notice">${icon('info')}<p><strong>Deine Daten werden nur lokal in diesem Browser gespeichert.</strong> Wenn du die Website-Daten löschst, gehen auch deine Einträge verloren. Exportiere deshalb regelmäßig ein Backup.</p></div><div class="button-row">${btn(`${icon('download')}Backup exportieren`, 'export')}${btn('Backup importieren', 'import', 'secondary')}</div><input type="file" id="import-file" accept="application/json,.json" hidden></section></div>`;
@@ -115,24 +161,24 @@ function showJump(id) {
   showDialog(j.name_de, `<div class="dialog-total jump-difficulty"><span class="difficulty-label">D-Wert</span><strong>${formatD(result.value)}</strong></div>${j.custom ? notice('Dieser Eintrag und sein D-Wert wurden von dir erstellt.') : ''}<div class="info-table"><div class="info-item"><small>Körperform</small><strong>${esc(shape[j.body_position] || 'Nicht angegeben')}</strong></div><div class="info-item"><small>Richtung</small><strong>${esc(directions[j.rotation_direction] || 'Nicht angegeben')}</strong></div><div class="info-item"><small>Saltorotation</small><strong>${j.somersault_quarters != null ? `${j.somersault_quarters * 90}°` : 'Nicht angegeben'}</strong></div><div class="info-item"><small>Schraubenrotation</small><strong>${j.twist_half_turns_by_phase ? `${j.twist_half_turns_by_phase.reduce((a, b) => a + b, 0) * 180}°` : 'Nicht angegeben'}</strong></div><div class="info-item"><small>Ausgangsposition</small><strong>${esc(positions[j.takeoff_position] || 'Nicht angegeben')}</strong></div><div class="info-item"><small>Landeposition</small><strong>${esc(positions[j.landing_position] || 'Nicht angegeben')}</strong></div></div>${j.description ? `<p class="subtle" style="white-space:pre-wrap">${esc(j.description)}</p>` : ''}<div class="modal-actions">${j.custom ? btn('Eigenes Element löschen', 'delete-custom', 'danger small', `data-id="${esc(j.id)}"`) : ''}${btn(`${icon('plus')}Als Trainingsziel`, 'goal-from-jump', '', `data-id="${esc(j.id)}"`)}</div>`, j.custom ? 'Dein persönlicher Eintrag' : 'Technische Angaben');
 }
 function goalForm(g = null, selectedJump = null) {
-  showDialog(g ? 'Trainingsziel bearbeiten' : 'Freies Trainingsziel', `<form data-form="goal" data-id="${esc(g?.id || '')}" data-jump="${esc(g?.jumpId || selectedJump || '')}"><div class="field"><label for="goal-title">Mein Ziel</label><input id="goal-title" name="title" required maxlength="200" value="${esc(g?.title || '')}" ${g?.routineId ? 'readonly' : ''} placeholder="Zum Beispiel: Rückenlandung stabilisieren"></div><div class="field"><label for="goal-status">Status</label><select id="goal-status" name="status">${options(statusLabels, g?.status || 'planned')}</select></div><div class="field"><label for="goal-notes">Meine Notizen</label><textarea id="goal-notes" name="notes" maxlength="2000" placeholder="Was möchte ich beim nächsten Training beachten?">${esc(g?.notes || '')}</textarea></div>${g ? `<div class="button-row">${g.routineId ? '' : btn('Sprung austauschen', 'replace-goal-jump', 'secondary small', `type="button" data-id="${esc(g.id)}"`)}${btn('Ziel löschen', 'delete-goal', 'danger small', `type="button" data-id="${esc(g.id)}"`)}</div>${g.routineId ? '<p class="subtle">Der Name wird aus der Sprungfolge übernommen. Status und Notizen gelten auch in der Üben-Ansicht.</p>' : '<p class="subtle">Änderungen an Name und Notizen bitte vor dem Austauschen speichern.</p>'}` : ''}<div class="modal-actions"><button class="button" type="submit">${icon('check')}Ziel speichern</button></div></form>`);
+  showDialog(g ? 'Trainingsziel bearbeiten' : 'Freies Trainingsziel', `<form data-form="goal" data-id="${esc(g?.id || '')}" data-jump="${esc(g?.jumpId || selectedJump || '')}"><div class="field"><label for="goal-title">Mein Ziel</label><input id="goal-title" name="title" required maxlength="200" value="${esc(g?.title || '')}" ${g?.routineId ? 'readonly' : ''} placeholder="Zum Beispiel: Rückenlandung stabilisieren"></div><div class="field"><label for="goal-status">Status</label><select id="goal-status" name="status">${options(statusLabels, g?.status || 'working')}</select></div><div class="field"><label for="goal-notes">Meine Notizen</label><textarea id="goal-notes" name="notes" maxlength="2000" placeholder="Was möchte ich beim nächsten Training beachten?">${esc(g?.notes || '')}</textarea></div>${g ? `<div class="button-row">${btn('Ziel löschen', 'delete-goal', 'danger small', `type="button" data-id="${esc(g.id)}"`)}</div>${g.routineId ? '<p class="subtle">Der Name wird aus der Sprungfolge übernommen. Status und Notizen gelten auch in der Üben-Ansicht.</p>' : ''}` : ''}<div class="modal-actions"><button class="button" type="submit">${icon('check')}Ziel speichern</button></div></form>`);
 }
 function routineForm(r = null) { showDialog(r ? 'Sprungfolge bearbeiten' : 'Neue Sprungfolge', `<form data-form="routine" data-id="${esc(r?.id || '')}"><div class="field"><label for="routine-name">Name deiner Sprungfolge</label><input id="routine-name" name="name" required maxlength="200" value="${esc(r?.name || '')}" placeholder="Zum Beispiel: Meine Kür"></div><div class="field"><label for="routine-notes">Notizen</label><textarea id="routine-notes" name="notes" maxlength="2000">${esc(routineNotes(r))}</textarea></div><div class="modal-actions"><button class="button" type="submit">${icon('check')}${r ? 'Änderungen speichern' : 'Sprungfolge erstellen'}</button></div></form>`); }
 function showPicker(mode, routineId = null, elementId = null) {
-  showDialog(mode === 'goal' ? 'Dein nächstes Trainingsziel' : mode === 'replace-goal' ? 'Sprung für dein Ziel auswählen' : mode === 'replace' ? 'Sprung austauschen' : 'Sprung zur Sprungfolge hinzufügen', `<div class="search">${icon('search')}<input id="picker-search" type="search" placeholder="Sprung oder Code suchen …" aria-label="Element auswählen"></div>${mode === 'goal' ? `<div style="margin-top:12px">${btn('Eigenes Ziel frei formulieren', 'free-goal', 'secondary small')}</div>` : ''}<div class="picker-list" id="picker-list"></div>`);
+  showDialog(mode === 'goal' ? 'Dein nächstes Trainingsziel' : mode === 'replace' ? 'Sprung austauschen' : 'Sprung zur Sprungfolge hinzufügen', `<div class="search">${icon('search')}<input id="picker-search" type="search" placeholder="Sprung oder Code suchen …" aria-label="Element auswählen"></div>${mode === 'goal' ? `<div style="margin-top:12px">${btn('Eigenes Ziel frei formulieren', 'free-goal', 'secondary small')}</div>` : ''}<div class="picker-list" id="picker-list"></div>`);
   picker = { mode, routineId, elementId }; renderPicker(''); $('#picker-search', modal).focus();
 }
 function renderPicker(query) {
   if (!picker) return;
   const found = allJumps().filter(j => matchesSearch(j, query));
   const routines = picker.mode === 'goal' ? state.routines.filter(r => matchesSearch({name_de:r.name},query)) : [];
-  $('#picker-list', modal).innerHTML = routines.map(r => `<button class="picker-row" data-action="goal-from-routine" data-id="${esc(r.id)}"><div><strong>${esc(r.name)}</strong><small>Sprungfolge · ${r.elements.length} Elemente${state.goals.some(g => g.routineId === r.id) ? ' · Bereits Trainingsziel' : ''}</small></div>${icon('routines')}</button>`).join('') + (found.length ? found.map(j => `<button class="picker-row" data-action="pick" data-id="${esc(j.id)}"><div><strong>${esc(j.name_de)}</strong><small>${esc(j.fig_code || 'Eigener Eintrag')} · ${esc(family(j))}</small></div><span class="d-value">${formatD(calculateElement(j).value)}</span></button>`).join('') : routines.length ? '' : '<p class="subtle">Keine passenden Elemente gefunden.</p>');
+  $('#picker-list', modal).innerHTML = routines.map(r => `<button class="picker-row" data-action="goal-from-routine" data-id="${esc(r.id)}"><div><strong>${esc(r.name)}</strong><small>Sprungfolge · ${r.elements.length} Elemente${state.goals.some(g => g.routineId === r.id) ? ' · Bereits Trainingsziel' : ''}</small></div>${icon('routines')}</button>`).join('') + (found.length ? found.map(j => `<button class="picker-row" data-action="pick" data-id="${esc(j.id)}"><div><strong>${esc(j.name_de)}</strong><small>${esc(family(j))}</small></div><span class="d-value">${formatD(calculateElement(j).value)}</span></button>`).join('') : routines.length ? '' : '<p class="subtle">Keine passenden Elemente gefunden.</p>');
 }
 async function addGoal(id) {
   const j = jump(id); if (!j) return;
   const existing = state.goals.find(g => g.jumpId === id);
   if (existing) { goalForm(existing); toast('Dieses Element ist bereits in deinen Trainingszielen.'); return; }
-  const ok = await commit(s => { if (!s.goals.some(g => g.jumpId === id)) s.goals.push({ id: uid(), title: j.name_de, jumpId: id, notes: '', status: 'planned', createdAt: new Date().toISOString(), completedAt: null }); }, 'Trainingsziel hinzugefügt.');
+  const ok = await commit(s => { if (!s.goals.some(g => g.jumpId === id)) s.goals.push({ id: uid(), title: j.name_de, jumpId: id, notes: '', status: 'working', createdAt: new Date().toISOString(), completedAt: null }); }, 'Trainingsziel hinzugefügt.');
   if (ok) closeDialog();
 }
 function confirmation(title, text, action, extra = '') { showDialog(title, `<p class="subtle">${esc(text)}</p><div class="modal-actions">${btn('Abbrechen', 'close-modal', 'secondary')}${btn('Bestätigen', action, 'danger', extra)}</div>`); }
@@ -141,6 +187,19 @@ function download(name, content) { const url = URL.createObjectURL(new Blob([con
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]'); if (!button || !state) return;
   const a = button.dataset.action, id = button.dataset.id, rid = button.dataset.routine;
+  if (a === 'time-entry-mode') {
+    if (stopwatch.running || stopwatch.draft || !['stopwatch','manual'].includes(button.dataset.value)) return;
+    timeEntryMode = button.dataset.value; refreshTimeEntry(); return;
+  }
+  if (a === 'stopwatch-start') {
+    if (document.hidden || !stopwatch.start()) return;
+    refreshTimeEntry('[data-action="stopwatch-stop"]'); animateStopwatch(); void keepScreenAwake(); return;
+  }
+  if (a === 'stopwatch-stop') { stopMeasurement(); return; }
+  if (a === 'stopwatch-discard') {
+    if (stopwatchSaving) return;
+    releaseTimerResources(); stopwatch.reset(); refreshTimeEntry('[data-action="stopwatch-start"]'); return;
+  }
   if (a === 'time-range') { timeRange=button.dataset.value; selectedTime=null; refreshTimeResults(); return; }
   if (a === 'time-point') { selectedTime=id; refreshTimeResults(); const point=$('[data-action="time-point"][data-id="'+CSS.escape(id)+'"]'); point?.focus({preventScroll:true}); return; }
   if (a === 'edit-time') { const m=state.jumpTimes?.find(m=>m.id===id); if (m) showDialog('Messung bearbeiten',measurementForm(m)); return; }
@@ -157,7 +216,7 @@ document.addEventListener('click', async event => {
     if (existing) return goalForm(existing);
     if (await commit(s => {
     const r=s.routines.find(r => r.id === id); if (!r || s.goals.some(g => g.routineId === id)) return;
-    s.goals.push({id:uid(),routineId:id,jumpId:null,title:r.name,status:r.trainingStatus || 'planned',notes:r.trainingNotes || '',createdAt:new Date().toISOString(),completedAt:null});
+    s.goals.push({id:uid(),routineId:id,jumpId:null,title:r.name,status:r.trainingStatus || 'working',notes:r.trainingNotes || '',createdAt:new Date().toISOString(),completedAt:null});
     },'Sprungfolge als Trainingsziel hinzugefügt.')) closeDialog();
     return;
   }
@@ -171,14 +230,13 @@ document.addEventListener('click', async event => {
     return;
   }
   if (a === 'goal-from-jump') return addGoal(id);
-  if (a === 'replace-goal-jump') return showPicker('replace-goal', null, id);
-  if (a === 'toggle-goal') return commit(s => { const g = s.goals.find(x => x.id === id); if (g) { setGoalStatus(s,g,g.status === 'mastered' ? 'practice' : 'mastered'); } }, 'Trainingsstatus gespeichert.');
+  if (a === 'toggle-goal') return commit(s => { const g = s.goals.find(x => x.id === id); if (g) { setGoalStatus(s,g,g.status === 'mastered' ? 'working' : 'mastered'); } }, 'Trainingsstatus gespeichert.');
   if (a === 'delete-goal') return confirmation('Trainingsziel löschen?', state.goals.find(g => g.id === id)?.routineId ? 'Das Ziel wird aus deinen Trainingszielen entfernt. Die Sprungfolge und ihre Übungsbewertungen und Notizen bleiben gespeichert.' : 'Das Ziel und seine persönlichen Notizen werden entfernt.', 'confirm-delete-goal', `data-id="${esc(id)}"`);
   if (a === 'confirm-delete-goal') { if (await commit(s => { s.goals = s.goals.filter(g => g.id !== id); }, 'Trainingsziel gelöscht.')) closeDialog(); return; }
   if (a === 'new-routine') return routineForm();
   if (a === 'edit-routine') return routineForm(state.routines.find(x => x.id === id));
   if (a === 'favorite') return commit(s => { const r = s.routines.find(x => x.id === id); if (r) r.favorite = !r.favorite; });
-  if (a === 'copy-routine') { let newId; await commit(s => { const original = s.routines.find(x => x.id === id); if (!original) return; const copy = structuredClone(original); newId = uid(); copy.id = newId; copy.name = (copy.name + ' · Kopie').slice(0, 200); copy.favorite = false; copy.trainingStatus='planned'; copy.trainingNotes=''; copy.transitions=[]; copy.elements.forEach(e => { e.id=uid(); e.status='planned'; e.notes=''; }); s.routines.push(copy); }, 'Sprungfolge kopiert.'); if (newId) location.hash = `routine/${newId}`; return; }
+  if (a === 'copy-routine') { let newId; await commit(s => { const original = s.routines.find(x => x.id === id); if (!original) return; const copy = structuredClone(original); newId = uid(); copy.id = newId; copy.name = (copy.name + ' · Kopie').slice(0, 200); copy.favorite = false; copy.trainingStatus='working'; copy.trainingNotes=''; copy.transitions=[]; copy.elements.forEach(e => { e.id=uid(); e.status='working'; e.notes=''; }); s.routines.push(copy); }, 'Sprungfolge kopiert.'); if (newId) location.hash = `routine/${newId}`; return; }
   if (a === 'delete-routine') return confirmation('Sprungfolge löschen?', 'Die Sprungfolge, ihre Übungsbewertungen und ihr verknüpftes Trainingsziel werden entfernt.', 'confirm-delete-routine', `data-id="${esc(id)}"`);
   if (a === 'confirm-delete-routine') { if (await commit(s => { s.routines = s.routines.filter(r => r.id !== id); }, 'Sprungfolge gelöscht.')) { closeDialog(); location.hash = 'routines'; } return; }
   if (a === 'add-element') return showPicker('add', id);
@@ -189,7 +247,6 @@ document.addEventListener('click', async event => {
   if (a === 'pick' && picker) {
     const p = { ...picker };
     if (p.mode === 'goal') return addGoal(id);
-    if (p.mode === 'replace-goal') { const j = jump(id); if (await commit(s => { const g = s.goals.find(x => x.id === p.elementId); if (g) { g.jumpId = id; g.title = j.name_de; g.status = 'planned'; g.completedAt = null; } }, 'Sprung im Trainingsziel ausgetauscht.')) closeDialog(); return; }
     if (await commit(s => { const r = s.routines.find(x => x.id === p.routineId); if (!r) return; if (p.mode === 'replace') { const e = r.elements.find(x => x.id === p.elementId); if (e) e.jumpId = id; } else if (r.elements.length < 100) r.elements.push({ id: uid(), jumpId: id }); r.updatedAt = new Date().toISOString(); }, 'Sprungfolge gespeichert.')) closeDialog(); return;
   }
   if (a === 'template') {
@@ -197,7 +254,7 @@ document.addEventListener('click', async event => {
   }
   if (a === 'preview-template') {
     const t=data.uebungsvorlagen.find(t=>t.id===id); if(!t)return;
-    return showDialog(t.display_name || t.name, `<div class="dialog-total"><div><small>${t.elements.length} Elemente · ${esc(t.group || 'Vorlage')}</small><p class="subtle" style="color:#d5c8e2;margin:5px 0 0">D-Planungssumme</p></div><strong>${formatD(t.reference_planning_difficulty_tenths)}</strong></div><p class="subtle">${esc(t.description || '')}</p><ol class="template-steps">${t.elements.map(e=>{const j=jump(e.jump_id || e.allowed_jump_ids[0]);return `<li>${esc(j?.name_de || e.name)}${e.allowed_jump_ids ? '<small>Körperform wählbar; zunächst gehockt</small>' : ''}</li>`;}).join('')}</ol><div class="modal-actions">${btn('Zur Auswahl','template','secondary')}${btn('Vorlage übernehmen','load-template','',`data-id="${esc(id)}"`)}</div>`, 'Sprungfolge · persönliche Planungskopie');
+    return showDialog(t.display_name || t.name, `<div class="dialog-total"><div><small>${t.elements.length} Elemente · ${esc(t.group || 'Vorlage')}</small><p class="subtle" style="color:#d5c8e2;margin:5px 0 0">D-Planungssumme</p></div><strong>${formatD(t.reference_planning_difficulty_tenths)}</strong></div><ol class="template-steps">${t.elements.map(e=>{const j=jump(e.jump_id || e.allowed_jump_ids[0]);return `<li>${esc(j?.name_de || e.name)}${e.allowed_jump_ids ? '<small>Körperform wählbar; zunächst gehockt</small>' : ''}</li>`;}).join('')}</ol><div class="modal-actions">${btn('Zur Auswahl','template','secondary')}${btn('Vorlage übernehmen','load-template','',`data-id="${esc(id)}"`)}</div>`, 'Sprungfolge · persönliche Planungskopie');
   }
   if (a === 'load-template') {
     const template=data.uebungsvorlagen.find(t=>t.id===id); if(!template)return;
@@ -228,6 +285,13 @@ document.addEventListener('keydown',event=>{
   if (point && ['Enter',' '].includes(event.key)) { event.preventDefault(); point.dispatchEvent(new MouseEvent('click',{bubbles:true})); }
 });
 document.addEventListener('input', event => {
+  const draftForm = event.target.closest('form[data-stopwatch]');
+  if (draftForm && stopwatch.draft) {
+    const draft = stopwatch.draft;
+    if (event.target.name === 'seconds') draft.inputSeconds = event.target.value;
+    if (event.target.name === 'notes') draft.notes = event.target.value;
+    if (event.target.name === 'measuredAt') { draft.dateEdited = true; draft.inputTimestamp = event.target.value; }
+  }
   if (event.target.id === 'jump-datetime') { const form=event.target.closest('form'); form.dataset.dateEdited='1'; const stamp=parseLocalTimestamp(event.target.value); $('.jump-auto-time span',form).textContent=stamp ? formatTimestamp(stamp) : 'Bitte Datum und Uhrzeit prüfen'; }
 
   if (event.target.id === 'catalogue-search') { search = event.target.value; $('#catalogue-results').innerHTML = catalogueResults(); }
@@ -259,14 +323,24 @@ document.addEventListener('submit', async event => {
   const f = new FormData(form); const type = form.dataset.form;
   if (type === 'jump-time') {
     const seconds=parseSeconds(f.get('seconds')),id=form.dataset.id,old=state.jumpTimes?.find(m=>m.id===id);
-    const measuredAt=form.dataset.dateEdited ? parseLocalTimestamp(f.get('measuredAt')) : old?.measuredAt || new Date().toISOString();
+    const isStopwatch = form.dataset.stopwatch === '1';
+    if (isStopwatch && (!stopwatch.draft || stopwatchSaving)) return;
+    const measuredAt=form.dataset.dateEdited ? parseLocalTimestamp(f.get('measuredAt')) : old?.measuredAt || (isStopwatch ? stopwatch.draft.measuredAt : new Date().toISOString());
     const error=$('[data-time-error]',form);
     if (seconds==null) { error.textContent='Bitte eine positive Dauer in Sekunden eingeben, zum Beispiel 18,45 (maximal drei Nachkommastellen).'; $('#jump-seconds',form).focus(); return; }
     if (!measuredAt) { error.textContent='Bitte ein gültiges Datum und eine Uhrzeit eingeben.'; $('details',form).open=true; $('#jump-datetime',form).focus(); return; }
     if (!id && (state.jumpTimes?.length || 0)>=10000) { error.textContent='Es können maximal 10.000 Messungen gespeichert werden.'; return; }
     const notes=f.get('notes').trim();
-    const ok=await commit(s=>{ s.jumpTimes ||= []; const m=s.jumpTimes.find(m=>m.id===id); if (id && !m) return; if (m) Object.assign(m,{seconds,measuredAt,notes}); else s.jumpTimes.push({id:uid(),seconds,measuredAt,notes}); },id ? 'Messung aktualisiert.' : 'Messung gespeichert.');
-    if (ok) { closeDialog(); if (!id && route()[0]==='times') $('#jump-seconds').focus({preventScroll:true}); }
+    if (isStopwatch) stopwatchSaving = true;
+    let ok;
+    try {
+      ok=await commit(s=>{ s.jumpTimes ||= []; const m=s.jumpTimes.find(m=>m.id===id); if (id && !m) return; if (m) Object.assign(m,{seconds,measuredAt,notes}); else s.jumpTimes.push({id:uid(),seconds,measuredAt,notes}); },id ? 'Messung aktualisiert.' : 'Messung gespeichert.');
+    } finally { if (isStopwatch) stopwatchSaving = false; }
+    if (ok) {
+      closeDialog();
+      if (isStopwatch) { stopwatch.reset(); refreshTimeEntry('[data-action="stopwatch-start"]'); }
+      else if (!id && route()[0]==='times') $('#jump-seconds')?.focus({preventScroll:true});
+    }
   }
   if (type === 'practice') {
     const id=form.dataset.id,elementId=form.dataset.element,notes=f.get('notes').trim();

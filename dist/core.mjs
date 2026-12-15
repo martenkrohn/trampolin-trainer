@@ -1,6 +1,10 @@
 export const SCHEMA_VERSION = 1;
 export const RULE_ID = 'fig-tra-2025-2028-pub-2025-06-02';
-export const STATUSES = ['planned', 'working', 'mastered', 'paused', 'practice'];
+export const STATUSES = ['working', 'mastered'];
+// Preserve older training data while merging retired statuses into working.
+const LEGACY_STATUSES = ['planned', 'paused', 'practice'];
+const validTrainingStatus = status => LEGACY_STATUSES.includes(status) || STATUSES.includes(status);
+const currentTrainingStatus = status => LEGACY_STATUSES.includes(status) ? 'working' : status;
 export const PROFILES = ['planning', 'women', 'men', 'mixed_syn', 'AG1', 'AG2', 'Junior', 'AG3'];
 export const uid = () => globalThis.crypto.randomUUID();
 export const formatD = n => n == null ? '—' : (n / 10).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -110,8 +114,8 @@ export function matchesSearch(jump, query) {
 }
 const fail = () => { throw new Error('Die Datei enthält ungültige oder inkompatible Trainingsdaten.'); };
 const training = x => {
-  if (x.status != null && !STATUSES.includes(x.status) || !str(x.notes ?? '')) fail();
-  return { status: x.status || 'planned', notes: x.notes || '' };
+  if (x.status != null && !validTrainingStatus(x.status) || !str(x.notes ?? '')) fail();
+  return { status: currentTrainingStatus(x.status) || 'working', notes: x.notes || '' };
 };
 const str = (s, max = 2000) => typeof s === 'string' && s.length <= max;
 export function validateBackup(input) {
@@ -120,8 +124,8 @@ export function validateBackup(input) {
   const unique = rows => { const ids = new Set(); for (const x of rows) { if (!str(x.id, 100) || !x.id || ids.has(x.id)) fail(); ids.add(x.id); } };
   unique(state.goals); unique(state.routines); unique(state.customJumps);
   const goals = state.goals.map(x => {
-    if (!str(x.title, 200) || !x.title.trim() || !STATUSES.includes(x.status) || !str(x.notes ?? '') || !(x.jumpId == null || str(x.jumpId, 100)) || !(x.routineId == null || str(x.routineId, 100)) || x.routineId && x.jumpId) fail();
-    return { id: x.id, title: x.title, jumpId: x.jumpId || null, routineId: x.routineId || null, status: x.status, notes: x.notes || '', createdAt: str(x.createdAt, 100) ? x.createdAt : new Date().toISOString(), completedAt: str(x.completedAt, 100) ? x.completedAt : null };
+    if (!str(x.title, 200) || !x.title.trim() || !validTrainingStatus(x.status) || !str(x.notes ?? '') || !(x.jumpId == null || str(x.jumpId, 100)) || !(x.routineId == null || str(x.routineId, 100)) || x.routineId && x.jumpId) fail();
+    return { id: x.id, title: x.title, jumpId: x.jumpId || null, routineId: x.routineId || null, status: currentTrainingStatus(x.status), notes: x.notes || '', createdAt: str(x.createdAt, 100) ? x.createdAt : new Date().toISOString(), completedAt: x.status === 'mastered' && str(x.completedAt, 100) ? x.completedAt : null };
   });
   const routines = state.routines.map(x => {
     if (!str(x.name, 200) || !x.name.trim() || !PROFILES.includes(x.profile) || !['voluntary', 'compulsory'].includes(x.kind) || x.ruleId !== RULE_ID || !str(x.notes ?? '') || !Array.isArray(x.elements) || x.elements.length > 100) fail();
@@ -180,13 +184,18 @@ export function reconcileTraining(state, previous = null) {
     const changed = new Set();
     for (const e of r.elements) {
       const old = before?.elements.find(x => x.id === e.id);
-      if (old && old.jumpId !== e.jumpId) { e.status='planned'; e.notes=''; changed.add(e.id); }
-      e.status ??= 'planned'; e.notes ??= '';
+      if (old && old.jumpId !== e.jumpId) { e.status='working'; e.notes=''; changed.add(e.id); }
+      e.status = currentTrainingStatus(e.status) || 'working'; e.notes ??= '';
     }
-    r.trainingStatus ??= 'planned'; r.trainingNotes ??= '';
+    r.trainingStatus = currentTrainingStatus(r.trainingStatus) || 'working'; r.trainingNotes ??= '';
+    for (const t of r.transitions || []) t.status = currentTrainingStatus(t.status) || 'working';
     r.transitions = (r.transitions || []).filter(t => !changed.has(t.fromId) && !changed.has(t.toId) && r.elements.some((e,i) => e.id === t.fromId && r.elements[i+1]?.id === t.toId));
   }
   state.goals = state.goals.filter(g => !g.routineId || state.routines.some(r => r.id === g.routineId));
+  for (const g of state.goals) {
+    g.status = currentTrainingStatus(g.status) || 'working';
+    if (g.status !== 'mastered') g.completedAt = null;
+  }
   for (const g of state.goals) if (g.routineId) {
     const r = state.routines.find(r => r.id === g.routineId);
     Object.assign(g, {title:r.name, status:r.trainingStatus, notes:r.trainingNotes});
@@ -194,6 +203,8 @@ export function reconcileTraining(state, previous = null) {
   }
 }
 export function setGoalStatus(state, goal, status) {
+  if (!validTrainingStatus(status)) throw new Error('Invalid training status');
+  status = currentTrainingStatus(status);
   goal.status=status; goal.completedAt=status === 'mastered' ? new Date().toISOString() : null;
   if (goal.routineId) state.routines.find(r => r.id === goal.routineId).trainingStatus=status;
 }
