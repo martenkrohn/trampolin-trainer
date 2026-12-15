@@ -23,11 +23,11 @@ Projekt von [Marten Krohn](https://github.com/martenkrohn).
 2. Unter **Sprungfolgen** eine Vorlage auswählen und nach Bedarf bearbeiten.
 3. Mit **Üben** den Gesamtstatus und die Bewertungen einzelner Sprünge festhalten.
 4. Unter **Sprungzeit** einen Messwert eintragen.
-5. Unter **Einstellungen** eine Sicherung exportieren.
+5. Unter **Meine Daten** den Schlüssel sichern.
 
 ## Technischer Aufbau
 
-Die Anwendung verwendet HTML, CSS und JavaScript-Module ohne Frontend-Framework und ohne Build-Schritt. Cloudflare Pages liefert die statischen Dateien aus. Ein Backend, Benutzerkonten und API-Schlüssel werden für den Betrieb nicht benötigt.
+Die Anwendung verwendet HTML, CSS und JavaScript-Module ohne Frontend-Framework und ohne Build-Schritt. Cloudflare Pages liefert die statischen Dateien aus. Die Pages Function `functions/sync.js` verwendet eine D1-Datenbank für den verschlüsselten Geräteabgleich.
 
 | Datei | Aufgabe |
 | --- | --- |
@@ -55,8 +55,8 @@ Anschließend [127.0.0.1:8000](http://127.0.0.1:8000) öffnen. Je nach Installat
 
 ## Speicherung und Grenzen
 
-Trainingsziele, Notizen und Messwerte bleiben im jeweiligen Browser. Es gibt keine Cloud-Speicherung und keine automatische Synchronisierung zwischen Geräten. Eine andere Webadresse oder ein anderer Browser besitzt einen eigenen Datenbestand; für die Übernahme dienen Export und Import.
+Die App speichert lokal und überträgt vorhandene Trainingsdaten beim Öffnen, neue Daten nach dem ersten Speichern verschlüsselt an den Server. Unter **Meine Daten** den Schlüssel kopieren und sicher aufbewahren. Wer ihn kennt, kann Daten lesen und ändern. Ohne Schlüssel und ohne Gerät ist keine Wiederherstellung möglich. Der Server behält drei Stände. Bei parallelen Änderungen pausiert die Synchronisierung. Unter `#settings/backup` lassen sich Dateien sichern und wieder einlesen.
 
 ## Hosting
 
-Die öffentliche Anwendung läuft unter **https://trampolintrainer.pages.dev/**. Für statisches Hosting wird ausschließlich `dist/` als Veröffentlichungsverzeichnis verwendet. Der ursprüngliche App-Stand wurde am 18. Oktober 2026 bytegenau mit der Cloudflare-Website abgeglichen.
+Die öffentliche Anwendung läuft unter **https://trampolintrainer.pages.dev/**. `dist/` enthält das Frontend. Für Synchronisierung `schema.sql` in D1 anwenden, die Datenbank als `DB` binden und Pages vom Projektstamm mit `functions/` deployen. Der lokale Python-Server liefert nur das Frontend.

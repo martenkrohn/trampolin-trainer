@@ -6,7 +6,7 @@ import { LocalStore } from './storage.mjs';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const icons = { times: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6M12 2v3"/>', plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>', training: '<path d="M4 7h16v14H4zM8 3v5m8-5v5M4 11h16m-11 5 2 2 4-4"/>', catalogue: '<path d="M4 4h6v7H4zM14 4h6v7h-6zM4 15h6v5H4zM14 15h6v5h-6z"/>', routines: '<path d="M8 5h12M8 12h12M8 19h12M3 5h1M3 12h1M3 19h1"/>', settings: '<path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1"/><circle cx="12" cy="12" r="5"/>', check: '<path d="m5 12 4 4L19 6"/>', edit: '<path d="m14 4 6 6M4 20l5-1L21 7l-4-4L5 15z"/>', close: '<path d="m6 6 12 12M6 18 18 6"/>', search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>', star: '<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z"/>', trash: '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>', up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>', download: '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>', spark: '<path d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6z"/>', back: '<path d="M19 12H5m5-5-5 5 5 5"/>' };
+const icons = { times: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6M12 2v3"/>', plus: '<path d="M12 5v14M5 12h14"/>', arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>', training: '<path d="M4 7h16v14H4zM8 3v5m8-5v5M4 11h16m-11 5 2 2 4-4"/>', catalogue: '<path d="M4 4h6v7H4zM14 4h6v7h-6zM4 15h6v5H4zM14 15h6v5h-6z"/>', routines: '<path d="M8 5h12M8 12h12M8 19h12M3 5h1M3 12h1M3 19h1"/>', settings: '<path d="M7 18h11a4 4 0 0 0 0-8 6.5 6.5 0 0 0-12.5-1A4.6 4.6 0 0 0 7 18Z"/>', check: '<path d="m5 12 4 4L19 6"/>', edit: '<path d="m14 4 6 6M4 20l5-1L21 7l-4-4L5 15z"/>', close: '<path d="m6 6 12 12M6 18 18 6"/>', search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>', star: '<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z"/>', trash: '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>', up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>', download: '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>', spark: '<path d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6z"/>', back: '<path d="M19 12H5m5-5-5 5 5 5"/>' };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24">${icons[name] || icons.info}</svg>`;
 const shape = { tuck: 'Gehockt', pike: 'Gebückt', straight: 'Gestreckt', straddle_pike: 'Grätschwinkel', seat: 'Sitz', custom: 'Eigenes Element' };
 const directions = { forward: 'Vorwärts', backward: 'Rückwärts', none: 'Grundsprung' };
@@ -39,7 +39,7 @@ function closeDialog() { if (modal.open) modal.close(); picker = null; }
 function commit(mutator, message = '', comparePrevious = true) {
   const task = mutationQueue.then(async () => {
     const next = structuredClone(state); mutator(next); reconcileTraining(next, comparePrevious ? state : null); next.updatedAt = new Date().toISOString();
-    try { await store.save(next); state = next; render(); void protectSavedData(); if (message) toast(message); return true; }
+    try { await store.save(next); state = next; ensureBinding(); later(); render(); if (message) toast(message); return true; }
     catch (error) { toast(`Nicht gespeichert: ${error.message || 'Gerätespeicher nicht verfügbar. Bitte ein Backup exportieren.'}`); return false; }
   });
   mutationQueue = task.catch(() => {}); return task;
@@ -47,8 +47,8 @@ function commit(mutator, message = '', comparePrevious = true) {
 function render() {
   const [page, id] = route();
   const active = ['routine','practice'].includes(page) ? 'routines' : ['training', 'catalogue', 'routines', 'times', 'settings'].includes(page) ? page : 'training';
-  const nav = [['training', 'Training'], ['catalogue', 'Sprungkatalog'], ['routines', 'Sprungfolgen'], ['times', 'Sprungzeit'], ['settings', 'Einstellungen']];
-  $('#app').innerHTML = `<aside class="sidebar"><a class="brand" href="#training"><img src="./icon-96.png" width="43" height="43" alt=""><div>Trampolin<small>Dein Trainingsplaner</small></div></a><nav class="nav" aria-label="Hauptnavigation">${nav.map(([p, name]) => `<a href="#${p}" class="${active === p ? 'active' : ''}" ${active === p ? 'aria-current="page"' : ''}>${icon(p)}<span>${name}</span></a>`).join('')}</nav><div class="sidebar-bottom"><div class="saved"><span></span>Deine Daten bleiben bei dir</div><p>Trainiere in deinem Tempo.<br>Ein Sprung nach dem anderen.</p><small>Trampolin Trainer · Version 1.0</small></div></aside><div class="shell"><header class="topbar"><span class="eyebrow">Trampolin Trainer</span><div class="topbar-right"><div class="saved ${!navigator.onLine ? 'offline-label' : ''}"><span></span>${!navigator.onLine ? 'Offline' : store.mode === 'memory' ? 'Nur diese Sitzung' : 'Lokal gespeichert'}</div></div></header><main id="main" tabindex="-1">${store.mode === 'memory' ? notice('Dein Browser erlaubt keine dauerhafte Speicherung. Änderungen bleiben nur in dieser Sitzung. Sichere deine Daten über Export.', 'error') : ''}${active === 'training' ? trainingPage() : active === 'catalogue' ? cataloguePage() : active === 'times' ? timesPage() : active === 'settings' ? settingsPage() : page === 'routine' ? routinePage(id) : page === 'practice' ? practicePage(id) : routinesPage()}</main><footer class="page-foot"><span>Dein Training. Dein Fortschritt.</span></footer></div>`;
+  const nav = [['training', 'Training'], ['catalogue', 'Sprungkatalog'], ['routines', 'Sprungfolgen'], ['times', 'Sprungzeit'], ['settings', 'Meine Daten']];
+  $('#app').innerHTML = `<aside class="sidebar"><a class="brand" href="#training"><img src="./icon-96.png" width="43" height="43" alt=""><div>Trampolin<small>Dein Trainingsplaner</small></div></a><nav class="nav" aria-label="Hauptnavigation">${nav.map(([p, name]) => `<a href="#${p}" class="${active === p ? 'active' : ''}" ${active === p ? 'aria-current="page"' : ''}>${icon(p)}<span>${name}</span></a>`).join('')}</nav><div class="sidebar-bottom"><p>Trainiere in deinem Tempo.<br>Ein Sprung nach dem anderen.</p><small>Trampolin Trainer · Version 1.0</small></div></aside><div class="shell"><header class="topbar"><span class="eyebrow">Trampolin Trainer</span></header><main id="main" tabindex="-1">${store.mode === 'memory' ? notice('Dein Browser erlaubt keine dauerhafte Speicherung. Änderungen bleiben nur in dieser Sitzung. Sichere deine Daten über Export.', 'error') : ''}${active === 'training' ? trainingPage() : active === 'catalogue' ? cataloguePage() : active === 'times' ? timesPage() : active === 'settings' ? settingsPage() : page === 'routine' ? routinePage(id) : page === 'practice' ? practicePage(id) : routinesPage()}</main><footer class="page-foot"><span>Dein Training. Dein Fortschritt.</span></footer></div>`;
 }
 function heading(title, subtitle, action = '') { return `<div class="heading"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>${action}</div>`; }
 function timesPage() {
@@ -151,25 +151,173 @@ function routinePage(id) {
   const result = evaluateRoutine({ ...r, profile: 'planning' }, jump);
   return `<a class="text-link" href="#routines" style="margin-bottom:18px">${icon('back')}Alle Sprungfolgen</a>${heading(r.name, 'Jede Änderung wird automatisch auf diesem Gerät gespeichert.', `<a class="button small" href="#practice/${esc(r.id)}">Üben</a> ${ibtn('edit', 'Name und Notizen bearbeiten', 'edit-routine', `data-id="${esc(r.id)}"`)} ${ibtn('copy', 'Sprungfolge kopieren', 'copy-routine', `data-id="${esc(r.id)}"`)} ${ibtn('trash', 'Sprungfolge löschen', 'delete-routine', `data-id="${esc(r.id)}"`, 'danger')}`)}<section class="summary-strip"><div><small>${esc(result.label)}</small><strong class="total">${formatD(result.total)}</strong></div><div class="summary-facts"><div><strong>${r.elements.length}/${result.targetElementCount}</strong><span>Elemente</span></div><div><strong>${formatD(result.subtotal)}</strong><span>Element-D</span></div></div></section><div class="routine-content"><div><div class="section-heading"><h2>Sprungfolge</h2><span class="subtle">Mit den Pfeilen umsortieren</span></div>${result.elements.length ? result.elements.map((e, i) => `<article class="element-row ${e.repeated || e.forbidden || e.rebound || e.value == null ? 'problem' : ''}"><div class="element-number">${i + 1}</div><div class="element-title"><h3>${esc(e.jump?.name_de || 'Unbekanntes Element')}</h3>${e.repeated || e.capped || e.manual ? `<p>${[e.repeated && 'Wiederholung', e.capped && 'Altersdeckel', e.manual && 'Eigener D-Wert'].filter(Boolean).join(' · ')}</p>` : ''}</div><strong class="d-value">${formatD(e.scored)}</strong><div class="element-controls">${ibtn('up', 'Sprung nach oben', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="-1" ${i === 0 ? 'disabled' : ''}`)}${ibtn('down', 'Sprung nach unten', 'move-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}" data-step="1" ${i === r.elements.length - 1 ? 'disabled' : ''}`)}${ibtn('edit', 'Sprung austauschen', 'replace-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('copy', 'Sprung duplizieren', 'duplicate-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}${ibtn('trash', 'Sprung entfernen', 'remove-element', `data-routine="${esc(r.id)}" data-id="${esc(e.id)}"`)}</div></article>`).join('') : empty('Welche Sprünge gehören hinein?', 'Füge dein erstes Element hinzu. Auch eine unvollständige Sprungfolge bleibt gespeichert.', '', '', 'routines')}<button class="add-element" data-action="add-element" data-id="${esc(r.id)}">${icon('plus')}Sprung hinzufügen</button>${routineNotes(r) ? `<div class="panel" style="margin-top:20px"><h3 class="small-heading" style="margin:0 0 10px">Meine Notizen</h3><p class="subtle" style="white-space:pre-wrap">${esc(routineNotes(r))}</p></div>` : ''}</div></div>`;
 }
-// Ask once after a successful save. The browser may prompt or decide silently.
-let protectionChecked = false;
-async function protectSavedData() {
-  if (protectionChecked || !store.lastSavedAt || store.mode === 'memory') return;
-  protectionChecked = true;
-  try {
-    const storage = navigator.storage;
-    const key = 'tt-persistence-requested-v1';
-    if (!storage?.persist || !storage.persisted || localStorage.getItem(key)) return;
-    if (await storage.persisted()) return;
-    localStorage.setItem(key, '1');
-    await storage.persist();
-  } catch {
-    // Permission errors must never interrupt saving.
-  }
+const syncKey='tt-sync-prototype';
+function readBinding(){
+ try { return JSON.parse(localStorage.getItem(syncKey)); } catch { return null; }
 }
+let binding=readBinding(), busy=false, timer, conflict=false;
+let noticeSync='';
+function syncPanel(){
+ return `<section class="panel sync-panel"><h2>Dein persönlicher Schlüssel</h2>
+ <p class="subtle">Bewahre deinen Schlüssel sicher außerhalb der App auf. Wenn deine Daten verloren gehen oder du ein neues Handy oder einen anderen Computer nutzt, gib ihn dort ein. So lädst du deine gesicherten Trainingsdaten und synchronisierst sie anschließend automatisch.</p>
+ ${binding ? `<div class="sync-key-stack"><code id="sync-secret">${esc(binding.code)}</code>
+ ${btn('Schlüssel kopieren','pair-copy')}</div>` : '<p class="subtle">Dein Schlüssel entsteht automatisch, sobald du zum ersten Mal Trainingsdaten speicherst.</p>'}
+ <p class="subtle">Wer deinen Schlüssel kennt, kann deine Daten lesen und ändern.</p>
+ <p id="sync-error" role="status" class="subtle">${esc(noticeSync)}</p>
+ <form id="sync-connect" class="sync-connect">
+ <label for="pair-code">Vorhandenen Schlüssel eingeben</label>
+ <input id="pair-code" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" placeholder="Schlüssel einfügen">
+ </form></section>`;
+}
+function reportSync(msg){
+ if(noticeSync===msg)return;
+ noticeSync=msg;
+ const line=$('#sync-error'); if(line)line.textContent=msg;
+}
+async function copySyncKey(){
+ try {
+  await navigator.clipboard.writeText(binding.code);
+  toast('Schlüssel kopiert.');
+ } catch {
+  const field=$('#sync-secret');
+  if(field)window.getSelection()?.selectAllChildren(field);
+  toast('Bitte den markierten Schlüssel manuell kopieren.');
+ }
+}
+const bytes=new TextEncoder();
+const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
+async function credentials(code){
+ const derive=tag=>crypto.subtle.digest('SHA-256',bytes.encode(tag+code));
+ return {auth:hex(await derive('auth:')),key:await crypto.subtle.importKey('raw',await derive('data:'),'AES-GCM',false,['encrypt','decrypt'])};
+}
+async function encodeSync(key,snapshot,rev){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const buf=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:bytes.encode(String(rev))},key,bytes.encode(snapshot)));
+ let s=String.fromCharCode(...iv);
+ for(let i=0;i<buf.length;i+=8192)s+=String.fromCharCode(...buf.subarray(i,i+8192));
+ return btoa(s);
+}
+async function decodeSync(key,row){
+ const buf=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+ const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(0,12),additionalData:bytes.encode(String(row.rev))},key,buf.slice(12));
+ return validateBackup(JSON.parse(new TextDecoder().decode(raw)));
+}
+async function remote(auth,rev,body){
+ const headers={Authorization:'Bearer '+auth};
+ if(body)headers['If-Match']=String(rev);
+ const r=await fetch('/sync',{headers,method:body?'POST':'GET',body,cache:'no-store',signal:AbortSignal.timeout(8000)});
+ if(!r.ok)throw Error('sync');
+ return r.json();
+}
+function ensureBinding(){
+ if(binding || !store.lastSavedAt || store.mode==='memory')return;
+ try {
+  if(localStorage.getItem(syncKey))return;
+  const code=hex(crypto.getRandomValues(new Uint8Array(16))).match(/.{4}/g).join('-');
+  const next={code,rev:0,stamp:null};
+  localStorage.setItem(syncKey,JSON.stringify(next));
+  binding=next;
+ }catch{reportSync('Nur lokal gespeichert. Schlüssel konnte nicht angelegt werden.');}
+}
+function later(){clearTimeout(timer);timer=setTimeout(()=>exchange(),5000);}
+async function exchange(action='auto',code=binding?.code){
+ if(busy||!code||store.mode==='memory'||(conflict&&action==='auto'))return;
+ busy=true;
+ try{
+  await mutationQueue;
+  const snapshot=JSON.stringify(state), stamp=store.lastSavedAt;
+  const initialBinding=localStorage.getItem(syncKey);
+  const {auth,key}=await credentials(code);
+  let row=await remote(auth);
+  const local=action==='join'?{code,rev:0,stamp:null}:{...binding};
+  if(action==='auto'&&row.rev===local.rev+1&&stamp){
+   const previous=await decodeSync(key,row);
+   if(JSON.stringify({...previous,updatedAt:state.updatedAt})===snapshot){
+    local.rev=row.rev;local.stamp=stamp;
+   }
+  }
+  const dirty=!!stamp && stamp!==local.stamp;
+  if(!stamp && action!=='join' && !row.rev)return;
+  if(action==='auto'&&JSON.stringify(readBinding())!==JSON.stringify(binding))return reportSync('Bitte lade die App neu. Der Schlüssel hat sich geändert.');
+  if(action==='join'&&!row.rev)return reportSync('Kein Datenbestand zu diesem Schlüssel gefunden.');
+
+  if(local.rev>row.rev)return reportSync('Serverstand fehlt. Lokale Daten bleiben erhalten.');
+  if(row.rev>local.rev || (!stamp && row.rev)){
+   const incoming=await decodeSync(key,row);
+   if(JSON.stringify(state)!==snapshot||modal.open|| (action==='auto' && $('#pair-code')?.value))return reportSync('Abgleich nach der Bearbeitung erneut versuchen.');
+   if(dirty&&action!=='join'){
+    conflict=true;
+    return reportSync('Abgleich pausiert. Gib deinen Schlüssel erneut ein, um den gesicherten Stand zu laden.');
+   }
+   if(action==='join'&&(binding||dirty)&&!confirm('Gesicherten Stand laden? Deine bisherigen lokalen Daten werden vorher als Datei exportiert und anschließend ersetzt. Bewahre deinen bisherigen Schlüssel auf.'))return;
+   if(dirty){
+    download('vor-abgleich.json',JSON.stringify(createBackup(state)));
+   }
+   const apply=mutationQueue.then(async()=>{
+    if(JSON.stringify(state)!==snapshot)throw Error('changed');
+    const next={...incoming,updatedAt:new Date().toISOString()};
+    if(localStorage.getItem(syncKey)!==initialBinding)throw Error('changed');
+    // Never upload a restored snapshot under an earlier key after a failed switch.
+    if(action==='join')localStorage.setItem(syncKey,JSON.stringify({code,rev:row.rev,stamp:next.updatedAt}));
+    try {await store.save(next);}
+    catch(error){
+     if(action==='join'){
+      if(initialBinding===null)localStorage.removeItem(syncKey);
+      else localStorage.setItem(syncKey,initialBinding);
+     }
+     throw error;
+    }
+    state=next;return next.updatedAt;
+   });
+   mutationQueue=apply.catch(()=>{});
+   local.stamp=await apply;
+  }else if(dirty){
+   const encrypted=await encodeSync(key,snapshot,row.rev+1);
+   if(encrypted.length>1800000)return reportSync('Daten zu groß für den Server. Bitte eine Datei sichern.');
+   row=await remote(auth,row.rev,encrypted);
+   local.stamp=stamp;
+  }
+  local.rev=row.rev;
+  if(action!=='join'&&localStorage.getItem(syncKey)!==initialBinding)return reportSync('Anderer Tab aktiv. Bitte neu laden.');
+  if(JSON.stringify(binding)!==JSON.stringify(local))localStorage.setItem(syncKey,JSON.stringify(local));
+  binding=local;conflict=false;
+  if(action==='join'||stamp!==local.stamp)render();
+  reportSync('');
+ }catch{reportSync('Abgleich fehlgeschlagen. Lokale Daten bleiben erhalten. Verbindung und Schlüssel prüfen.');}
+ finally{busy=false;}
+}
+async function pairing(action){
+ if(action==='pair-copy')return copySyncKey();
+ if(action==='pair-history'){
+  try{
+   const {auth,key}=await credentials(binding.code);
+   const r=await fetch('/sync?previous=1',{headers:{Authorization:'Bearer '+auth},cache:'no-store'});
+   const row=await r.json();
+   if(!row.rev||row.rev>=binding.rev)return toast('Keine frühere Version verfügbar.');
+   const prior=await decodeSync(key,row);
+   download('vorherige-version.json',JSON.stringify(createBackup(prior)));
+  }catch{toast('Version nicht verfügbar.');}
+  return;
+ }
+ reportSync('');
+ if(busy)return toast('Bitte gleich erneut versuchen.');
+ const raw=$('#pair-code').value.toLowerCase().replace(/[-\s]/g,'');
+ if(!/^[a-f0-9]{32}$/.test(raw))return reportSync('Bitte den vollständigen Schlüssel eingeben.');
+ if(!conflict&&binding?.code===raw.match(/.{4}/g).join('-'))return toast('Dieses Gerät ist bereits verbunden.');
+ return exchange('join',raw.match(/.{4}/g).join('-'));
+}
+window.addEventListener('online',later);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)later()});
+setInterval(()=>{if(!document.hidden&&!modal.open)void exchange()},15000);
+
+document.addEventListener('submit',event=>{
+ if(event.target.id!=='sync-connect')return;
+ event.preventDefault();
+ void pairing('pair-join');
+});
 
 function settingsPage() {
-  return `${heading('Einstellungen', 'Deine Daten sichern und wiederherstellen.')}<div class="settings-grid"><section class="panel"><h2>Datensicherung</h2><div class="backup-notice">${icon('info')}<p><strong>Deine Daten werden nur lokal in diesem Browser gespeichert.</strong> Wenn du die Website-Daten löschst, gehen auch deine Einträge verloren. Exportiere deshalb regelmäßig ein Backup.</p></div><div class="button-row">${btn(`${icon('download')}Backup exportieren`, 'export')}${btn('Backup importieren', 'import', 'secondary')}</div><input type="file" id="import-file" accept="application/json,.json" hidden></section></div>`;
+  return `${heading('Meine Daten', 'Die App verschlüsselt deine Trainingsdaten vor der Übertragung und synchronisiert sie automatisch mit dem Server.')}<div class="settings-grid">${syncPanel()}${location.hash==='#settings/backup'||store.mode==='memory' ? `<section class="panel"><h2>Datensicherung</h2><div class="backup-notice">${icon('info')}<p><strong>Dateisicherung</strong> Exportiere eine zusätzliche Kopie deiner Trainingsdaten.</p></div><div class="button-row">${btn(`${icon('download')}Backup exportieren`, 'export')}${btn('Backup importieren', 'import', 'secondary')}</div>${binding ? btn('Vorherige Version herunterladen','pair-history','secondary') : ''}<input type="file" id="import-file"  accept="application/json,.json" hidden></section>` : ''}</div>`;
 }
 
 function showJump(id) {
@@ -293,6 +441,7 @@ document.addEventListener('click', async event => {
     </div></details><p class="error-text" id="form-error" role="alert"></p><div class="modal-actions"><button class="button" type="submit">Element speichern</button></div></form>`);
   if (a === 'delete-custom') return confirmation('Eigenes Element löschen?', 'Trainingsziele und Sprungfolgen bleiben erhalten. Verwendungen dieses Elements werden anschließend als unbekannt angezeigt.', 'confirm-delete-custom', `data-id="${esc(id)}"`);
   if (a === 'confirm-delete-custom') { if (await commit(s => { s.customJumps = s.customJumps.filter(j => j.id !== id); }, 'Eigenes Element gelöscht.')) closeDialog(); return; }
+  if (a.startsWith('pair-')) return pairing(a);
   if (a === 'export') { await mutationQueue; download(`trampolin-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(createBackup(state), null, 2)); return toast('Backup-Datei erstellt.'); }
   if (a === 'import') return $('#import-file').click();
   if (a === 'confirm-import') { const pending = window.pendingImport; if (!pending) return; download(`trampolin-vor-import-${Date.now()}.json`, JSON.stringify(createBackup(state), null, 2)); if (await commit(s => { Object.assign(s, pending); }, 'Backup importiert.', false)) { window.pendingImport = null; closeDialog(); } return; }
@@ -399,7 +548,7 @@ async function start() {
       name: t.display_name || t.name,
       description: t.id === 'adh-dhm-2027-p8' ? 'Salto zum Sitz und freie Barani-Körperform.' : t.description
     })); catalogue = data.sprungkatalog_startbestand; baseMap = new Map(catalogue.map(j => [j.id, j]));
-    state = await store.open(); render();
+    state = await store.open(); ensureBinding(); render(); void exchange();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
   } catch (error) {
     $('#app').innerHTML = `<main class="initial" style="padding:25px"><h1>Der Planer konnte nicht starten</h1><p>${esc(error.message || 'Bitte die Seite erneut laden.')}</p><p class="subtle">Bestehende persönliche Daten wurden nicht überschrieben.</p><button class="button" onclick="location.reload()">Erneut versuchen</button></main>`;

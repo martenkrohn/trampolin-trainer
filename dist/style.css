@@ -42,3 +42,14 @@ dialog{border:0;border-radius:23px;width:min(590px,calc(100% - 28px));max-height
 
 /* Stopwatch and confirmation before adding a measurement. */
 .time-entry .pill-tabs{margin-bottom:20px}.stopwatch-display{font-size:clamp(42px,10vw,76px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2;color:var(--plum);margin:20px 0;overflow-wrap:anywhere}.stopwatch-display small{font-size:.35em;font-weight:500}.time-entry form>button{margin:6px 8px 0 0}.time-entry button:disabled{opacity:.5;cursor:not-allowed}.time-entry .button-row .button{min-height:54px;min-width:130px}
+
+.sync-panel{min-width:0}
+.sync-panel h3,.sync-connect label{display:block;font-size:1rem;font-weight:650;margin:20px 0 10px}
+#sync-secret{display:block;width:fit-content;max-width:100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--plum-light);color:var(--plum);font:600 1rem/1.7 monospace;letter-spacing:.04em;user-select:all;overflow-wrap:anywhere;margin-bottom:12px}
+.sync-connect{border-top:1px solid var(--line);margin-top:20px}
+.sync-connect input{min-width:0;flex:1 1 270px;font-size:16px;padding:12px;border:1px solid var(--line);border-radius:12px}
+@media(max-width:540px){.sync-panel .button{width:100%}#sync-secret{font-size:.92rem;width:100%}}
+.sync-key-stack{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-width:0}
+.sync-key-stack #sync-secret{margin:0;box-sizing:border-box}
+.sync-connect input{display:block;width:100%;box-sizing:border-box}
+.sync-connect .subtle{margin-top:8px}
