@@ -39,7 +39,7 @@ function closeDialog() { if (modal.open) modal.close(); picker = null; }
 function commit(mutator, message = '', comparePrevious = true) {
   const task = mutationQueue.then(async () => {
     const next = structuredClone(state); mutator(next); reconcileTraining(next, comparePrevious ? state : null); next.updatedAt = new Date().toISOString();
-    try { await store.save(next); state = next; ensureBinding(); later(); render(); if (message) toast(message); return true; }
+    try { await store.save(next); state = next; void requestProtection(); ensureBinding(); later(); render(); if (message) toast(message); return true; }
     catch (error) { toast(`Nicht gespeichert: ${error.message || 'Gerätespeicher nicht verfügbar. Bitte ein Backup exportieren.'}`); return false; }
   });
   mutationQueue = task.catch(() => {}); return task;
@@ -209,6 +209,44 @@ async function remote(auth,rev,body){
  if(!r.ok)throw Error('sync');
  return r.json();
 }
+// Check silently on startup. Only request after a successful user save.
+async function hasProtection() {
+  try {
+    return await navigator.storage?.persisted?.();
+  } catch {
+    return undefined;
+  }
+}
+let protectionStatus;
+let protectionCheckedThisLaunch = false;
+async function requestProtection() {
+  if (store.mode === 'memory' || protectionCheckedThisLaunch) return;
+  protectionCheckedThisLaunch = true;
+  try {
+    if (!navigator.storage?.persist || await protectionStatus !== false) return;
+    const ua = navigator.userAgent;
+    const silent = /AppleWebKit\//.test(ua) && !/Firefox|FxiOS|Gecko\//i.test(ua);
+    if (silent) {
+      if (await hasProtection() === false) await navigator.storage.persist();
+      return;
+    }
+    // Firefox and unknown browsers may prompt. Share the attempt across launches and tabs.
+    const marker = 'tt-persistence-requested-v1';
+    const attempt = async () => {
+      if (await hasProtection() !== false || localStorage.getItem(marker)) return;
+      localStorage.setItem(marker, '1');
+      await navigator.storage.persist();
+    };
+    if (navigator.locks?.request) {
+      await navigator.locks.request(marker, { ifAvailable: true }, lock => lock && attempt());
+    } else {
+      await attempt();
+    }
+  } catch {
+    // Persistence is optional. Saving and sync never wait for it.
+  }
+}
+
 function ensureBinding(){
  if(binding || !store.lastSavedAt || store.mode==='memory')return;
  try {
@@ -267,6 +305,7 @@ async function exchange(action='auto',code=binding?.code){
      }
      throw error;
     }
+    if (action === 'join') void requestProtection();
     state=next;return next.updatedAt;
    });
    mutationQueue=apply.catch(()=>{});
@@ -548,6 +587,7 @@ async function start() {
       name: t.display_name || t.name,
       description: t.id === 'adh-dhm-2027-p8' ? 'Salto zum Sitz und freie Barani-Körperform.' : t.description
     })); catalogue = data.sprungkatalog_startbestand; baseMap = new Map(catalogue.map(j => [j.id, j]));
+    protectionStatus = hasProtection();
     state = await store.open(); ensureBinding(); render(); void exchange();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
   } catch (error) {
